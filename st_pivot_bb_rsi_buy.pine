@@ -1,0 +1,349 @@
+//@version=6
+indicator("Supertrend + Pivot + Bollinger Bands + RSI + BUY", shorttitle="ST Pivot BB RSI BUY", overlay=false, max_labels_count=500)
+
+// BUY alarm fires once after the candle closes.
+// Message: JSON with symbol, prices, the four condition flags, and a unique signal id.
+// The secret is not in this script. Put it only in the TradingView webhook URL.
+// The webhook secret stays in alert_token.txt, not in this script.
+
+//──────────────────────────────────────────────────────────
+// 1. SUPERTREND
+//──────────────────────────────────────────────────────────
+
+grpST = "Supertrend Settings"
+
+atrPeriod = input.int(10, "ATR Length", minval=1, group=grpST)
+factor = input.float(2.0, "Factor", minval=0.01, step=0.1, group=grpST)
+
+[supertrend, direction] = ta.supertrend(factor, atrPeriod)
+
+upTrend = direction < 0 ? supertrend : na
+downTrend = direction < 0 ? na : supertrend
+
+plot(upTrend, title="Up Trend", color=color.green, linewidth=2, style=plot.style_linebr, force_overlay=true)
+plot(downTrend, title="Down Trend", color=color.red, linewidth=2, style=plot.style_linebr, force_overlay=true)
+
+alertcondition(direction[1] > direction, title="Downtrend to Uptrend", message="Supertrend changed from Downtrend to Uptrend")
+alertcondition(direction[1] < direction, title="Uptrend to Downtrend", message="Supertrend changed from Uptrend to Downtrend")
+alertcondition(direction[1] != direction, title="Supertrend Direction Change", message="Supertrend changed direction")
+
+//──────────────────────────────────────────────────────────
+// 2. DAILY TRADITIONAL PIVOT POINTS - HISTORICAL
+//──────────────────────────────────────────────────────────
+
+grpPV = "Daily Pivot Settings"
+
+showPivots = input.bool(true, "Show Pivot Points", group=grpPV)
+showPivotLabels = input.bool(true, "Show Pivot Labels", group=grpPV)
+pivotWidth = input.int(2, "Pivot Line Width", minval=1, maxval=5, group=grpPV)
+historicalDays = input.int(90, "Historical Trading Days", minval=1, maxval=200, group=grpPV)
+
+// NEW: Pivot label distance
+pivotLabelOffset = input.int(10, "Pivot Label Distance (Candles)", minval=1, maxval=50, group=grpPV)
+
+pColor = input.color(color.orange, "Pivot Color", group=grpPV)
+rColor = input.color(color.red, "Resistance Color", group=grpPV)
+sColor = input.color(color.lime, "Support Color", group=grpPV)
+
+// Previous day's OHLC
+[prevHigh, prevLow, prevClose] = request.security(
+     syminfo.tickerid,
+     "D",
+     [high[1], low[1], close[1]],
+     lookahead=barmerge.lookahead_on)
+
+// Traditional Pivot calculations
+p = (prevHigh + prevLow + prevClose) / 3
+
+r1 = (2 * p) - prevLow
+s1 = (2 * p) - prevHigh
+
+r2 = p + (prevHigh - prevLow)
+s2 = p - (prevHigh - prevLow)
+
+r3 = prevHigh + 2 * (p - prevLow)
+s3 = prevLow - 2 * (prevHigh - p)
+
+r4 = r3 + (prevHigh - prevLow)
+s4 = s3 - (prevHigh - prevLow)
+
+// Historical visibility calculation
+newTradingDay = timeframe.change("D")
+
+historyStart = ta.valuewhen(newTradingDay, time, historicalDays - 1)
+firstLoadedBarTime = ta.valuewhen(barstate.isfirst, time, 0)
+
+effectiveHistoryStart = na(historyStart) ? firstLoadedBarTime : historyStart
+
+pivotVisible = showPivots and
+     not newTradingDay and
+     not na(effectiveHistoryStart) and
+     time >= effectiveHistoryStart and
+     not na(prevHigh) and
+     not na(prevLow) and
+     not na(prevClose)
+
+// Historical Pivot plots
+plot(pivotVisible ? p : na, title="Pivot P", color=pColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+
+plot(pivotVisible ? r1 : na, title="R1", color=rColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+plot(pivotVisible ? r2 : na, title="R2", color=rColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+plot(pivotVisible ? r3 : na, title="R3", color=rColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+plot(pivotVisible ? r4 : na, title="R4", color=rColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+
+plot(pivotVisible ? s1 : na, title="S1", color=sColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+plot(pivotVisible ? s2 : na, title="S2", color=sColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+plot(pivotVisible ? s3 : na, title="S3", color=sColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+plot(pivotVisible ? s4 : na, title="S4", color=sColor, linewidth=pivotWidth, style=plot.style_linebr, force_overlay=true)
+
+//──────────────────────────────────────────────────────────
+// 3. PIVOT LABELS - SHIFTED TO RIGHT
+//──────────────────────────────────────────────────────────
+
+var label pLabel  = na
+var label r1Label = na
+var label r2Label = na
+var label r3Label = na
+var label r4Label = na
+var label s1Label = na
+var label s2Label = na
+var label s3Label = na
+var label s4Label = na
+
+if barstate.islast
+
+    if showPivots and showPivotLabels and not na(prevHigh) and not na(prevLow) and not na(prevClose)
+
+        labelX = bar_index + pivotLabelOffset
+
+        if na(pLabel)
+            pLabel := label.new(labelX, p, "P", style=label.style_label_left, color=pColor, textcolor=color.white, force_overlay=true)
+            r1Label := label.new(labelX, r1, "R1", style=label.style_label_left, color=rColor, textcolor=color.white, force_overlay=true)
+            r2Label := label.new(labelX, r2, "R2", style=label.style_label_left, color=rColor, textcolor=color.white, force_overlay=true)
+            r3Label := label.new(labelX, r3, "R3", style=label.style_label_left, color=rColor, textcolor=color.white, force_overlay=true)
+            r4Label := label.new(labelX, r4, "R4", style=label.style_label_left, color=rColor, textcolor=color.white, force_overlay=true)
+            s1Label := label.new(labelX, s1, "S1", style=label.style_label_left, color=sColor, textcolor=color.black, force_overlay=true)
+            s2Label := label.new(labelX, s2, "S2", style=label.style_label_left, color=sColor, textcolor=color.black, force_overlay=true)
+            s3Label := label.new(labelX, s3, "S3", style=label.style_label_left, color=sColor, textcolor=color.black, force_overlay=true)
+            s4Label := label.new(labelX, s4, "S4", style=label.style_label_left, color=sColor, textcolor=color.black, force_overlay=true)
+
+        else
+            label.set_xy(pLabel, labelX, p)
+            label.set_xy(r1Label, labelX, r1)
+            label.set_xy(r2Label, labelX, r2)
+            label.set_xy(r3Label, labelX, r3)
+            label.set_xy(r4Label, labelX, r4)
+            label.set_xy(s1Label, labelX, s1)
+            label.set_xy(s2Label, labelX, s2)
+            label.set_xy(s3Label, labelX, s3)
+            label.set_xy(s4Label, labelX, s4)
+
+    else
+        if not na(pLabel)
+            label.delete(pLabel)
+            label.delete(r1Label)
+            label.delete(r2Label)
+            label.delete(r3Label)
+            label.delete(r4Label)
+            label.delete(s1Label)
+            label.delete(s2Label)
+            label.delete(s3Label)
+            label.delete(s4Label)
+
+            pLabel := na
+            r1Label := na
+            r2Label := na
+            r3Label := na
+            r4Label := na
+            s1Label := na
+            s2Label := na
+            s3Label := na
+            s4Label := na
+
+//──────────────────────────────────────────────────────────
+// 4. BOLLINGER BANDS
+//──────────────────────────────────────────────────────────
+
+grpBB = "Bollinger Bands Settings"
+
+bbLength = input.int(20, "Length", minval=1, group=grpBB)
+bbSource = input.source(close, "Source", group=grpBB)
+bbMult = input.float(2.0, "StdDev", minval=0.001, maxval=50, group=grpBB)
+bbOffset = input.int(0, "Offset", minval=-500, maxval=500, group=grpBB)
+
+bbBasis = ta.sma(bbSource, bbLength)
+bbDev = bbMult * ta.stdev(bbSource, bbLength)
+bbUpper = bbBasis + bbDev
+bbLower = bbBasis - bbDev
+
+bbBasisPlot = plot(bbBasis, title="BB Basis", color=color.blue, offset=bbOffset, force_overlay=true)
+bbUpperPlot = plot(bbUpper, title="BB Upper", color=color.red, offset=bbOffset, force_overlay=true)
+bbLowerPlot = plot(bbLower, title="BB Lower", color=color.green, offset=bbOffset, force_overlay=true)
+
+fill(bbUpperPlot, bbLowerPlot, title="BB Background", color=color.new(color.blue, 90))
+
+//──────────────────────────────────────────────────────────
+// 5. RSI
+//──────────────────────────────────────────────────────────
+
+grpRSI = "RSI Settings"
+
+rsiLength = input.int(14, "RSI Length", minval=1, group=grpRSI)
+rsiSource = input.source(close, "RSI Source", group=grpRSI)
+calculateDivergence = input.bool(false, "Calculate Divergence", group=grpRSI)
+rsiBuyLevel = input.float(70.0, "BUY RSI Level", group=grpRSI)
+
+change = ta.change(rsiSource)
+up = ta.rma(math.max(change, 0), rsiLength)
+down = ta.rma(-math.min(change, 0), rsiLength)
+
+rsi = down == 0 ? 100 : up == 0 ? 0 : 100 - (100 / (1 + up / down))
+
+rsiPlot = plot(rsi, "RSI", color=color.purple, linewidth=2)
+rsiUpperLine = hline(70, "RSI Upper Band", color=color.gray)
+rsiMiddleLine = hline(50, "RSI Middle Band", color=color.new(color.gray, 50))
+rsiLowerLine = hline(30, "RSI Lower Band", color=color.gray)
+
+fill(rsiUpperLine, rsiLowerLine, title="RSI Background", color=color.new(color.purple, 90))
+
+//──────────────────────────────────────────────────────────
+// 6. RSI SMOOTHING
+//──────────────────────────────────────────────────────────
+
+grpSmooth = "RSI Smoothing Settings"
+
+smoothType = input.string("SMA", "Smoothing Type", options=["None", "SMA", "SMA + BB", "EMA", "RMA", "WMA", "VWMA"], group=grpSmooth)
+smoothLength = input.int(14, "Smoothing Length", minval=1, group=grpSmooth)
+smoothMult = input.float(2.0, "BB StdDev", minval=0.001, maxval=50, group=grpSmooth)
+
+smoothMA(source, length, maType) =>
+    switch maType
+        "SMA" => ta.sma(source, length)
+        "SMA + BB" => ta.sma(source, length)
+        "EMA" => ta.ema(source, length)
+        "RMA" => ta.rma(source, length)
+        "WMA" => ta.wma(source, length)
+        "VWMA" => ta.vwma(source, length)
+        => na
+
+smoothValue = smoothType == "None" ? na : smoothMA(rsi, smoothLength, smoothType)
+
+smoothDev = smoothType == "SMA + BB" ? ta.stdev(rsi, smoothLength) * smoothMult : na
+smoothUpper = smoothValue + smoothDev
+smoothLower = smoothValue - smoothDev
+
+plot(smoothValue, title="RSI Smoothing", color=color.yellow, display=smoothType == "None" ? display.none : display.all)
+
+smoothUpperPlot = plot(smoothUpper, title="RSI Smoothing Upper BB", color=color.green, display=smoothType == "SMA + BB" ? display.all : display.none)
+smoothLowerPlot = plot(smoothLower, title="RSI Smoothing Lower BB", color=color.green, display=smoothType == "SMA + BB" ? display.all : display.none)
+
+fill(smoothUpperPlot, smoothLowerPlot, title="RSI Smoothing BB Background", color=color.new(color.green, 90))
+
+//──────────────────────────────────────────────────────────
+// 7. RSI DIVERGENCE
+//──────────────────────────────────────────────────────────
+
+grpDiv = "RSI Divergence Settings"
+
+lbR = input.int(5, "Pivot Lookback Right", minval=1, group=grpDiv)
+lbL = input.int(5, "Pivot Lookback Left", minval=1, group=grpDiv)
+
+rangeUpper = input.int(60, "Max Lookback Range", minval=1, group=grpDiv)
+rangeLower = input.int(5, "Min Lookback Range", minval=1, group=grpDiv)
+
+plotBull = input.bool(true, "Show Regular Bullish", group=grpDiv)
+plotBear = input.bool(true, "Show Regular Bearish", group=grpDiv)
+
+bearColor = color.red
+bullColor = color.green
+noneColor = color.new(color.white, 100)
+
+osc = rsi
+
+plFound = not na(ta.pivotlow(osc, lbL, lbR))
+phFound = not na(ta.pivothigh(osc, lbL, lbR))
+
+_inRange(cond) =>
+    bars = ta.barssince(cond)
+    rangeLower <= bars and bars <= rangeUpper
+
+// Regular Bullish Divergence
+oscHL = osc[lbR] > ta.valuewhen(plFound, osc[lbR], 1) and _inRange(plFound[1])
+priceLL = low[lbR] < ta.valuewhen(plFound, low[lbR], 1)
+
+bullCond = calculateDivergence and plotBull and priceLL and oscHL and plFound
+
+plot(plFound ? osc[lbR] : na, offset=-lbR, title="Regular Bullish", linewidth=2, color=(bullCond ? bullColor : noneColor), display=display.pane)
+
+plotshape(bullCond ? osc[lbR] : na, offset=-lbR, title="Regular Bullish Label", text=" Bull ", style=shape.labelup, location=location.absolute, color=bullColor, textcolor=color.white)
+
+// Regular Bearish Divergence
+oscLH = osc[lbR] < ta.valuewhen(phFound, osc[lbR], 1) and _inRange(phFound[1])
+priceHH = high[lbR] > ta.valuewhen(phFound, high[lbR], 1)
+
+bearCond = calculateDivergence and plotBear and priceHH and oscLH and phFound
+
+plot(phFound ? osc[lbR] : na, offset=-lbR, title="Regular Bearish", linewidth=2, color=(bearCond ? bearColor : noneColor), display=display.pane)
+
+plotshape(bearCond ? osc[lbR] : na, offset=-lbR, title="Regular Bearish Label", text=" Bear ", style=shape.labeldown, location=location.absolute, color=bearColor, textcolor=color.white)
+
+// Divergence Alerts
+alertcondition(bullCond, title="Regular Bullish Divergence", message="Regular Bullish Divergence detected")
+alertcondition(bearCond, title="Regular Bearish Divergence", message="Regular Bearish Divergence detected")
+
+//──────────────────────────────────────────────────────────
+// 8. BUY STRATEGY CONDITIONS
+//──────────────────────────────────────────────────────────
+
+// Rule 1: Supertrend (10, 2)
+// Candle must close above Supertrend.
+
+stBuyCondition = close > supertrend and direction < 0
+
+// Rule 2: RSI (14)
+// RSI must be above 70.
+
+rsiBuyCondition = rsi > rsiBuyLevel
+
+// Rule 3: Daily Traditional Pivot
+// Green candle must close above R1.
+
+greenCandle = close > open
+
+pivotBuyCondition = greenCandle and close > r1
+
+// Rule 4: Bollinger Band Upper Breakout
+// Previous candle closes at or below previous Upper Band.
+// Current green candle closes above current Upper Band.
+
+bbBreakoutCondition = greenCandle and close > bbUpper and close[1] <= bbUpper[1]
+
+//──────────────────────────────────────────────────────────
+// 9. FINAL BUY SIGNAL
+//──────────────────────────────────────────────────────────
+
+buySignal = stBuyCondition and rsiBuyCondition and pivotBuyCondition and bbBreakoutCondition
+
+// Signal only after candle close. alert() respects this; alertcondition() does not.
+confirmedBuy = buySignal and barstate.isconfirmed
+
+buyClock = str.format_time(time, "HH:mm", syminfo.timezone)
+buyStamp = str.format_time(time, "yyyy-MM-dd HH:mm", syminfo.timezone)
+
+//──────────────────────────────────────────────────────────
+// 10. BUY LABEL ON MAIN PRICE CHART AND BAR-CLOSE ALARM
+//──────────────────────────────────────────────────────────
+
+if confirmedBuy
+    label.new(
+         bar_index,
+         low,
+         "BUY " + buyClock,
+         style=label.style_label_up,
+         color=color.green,
+         textcolor=color.white,
+         size=size.normal,
+         force_overlay=true)
+    alert(
+         '{"signal_id":"' + syminfo.prefix + '|' + syminfo.ticker + '|' + timeframe.period + '|' + buyStamp + '","symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","timeframe":"' + timeframe.period + '","time":"' + buyStamp + '","open":' + str.tostring(open) + ',"high":' + str.tostring(high) + ',"low":' + str.tostring(low) + ',"close":' + str.tostring(close) + ',"supertrend":' + str.tostring(supertrend) + ',"st_pass":true,"rsi":' + str.tostring(rsi) + ',"rsi_pass":true,"r1":' + str.tostring(r1) + ',"pivot_pass":true,"bb_upper":' + str.tostring(bbUpper) + ',"bb_pass":true,"buy":true,"closed":true}',
+         alert.freq_once_per_bar_close)

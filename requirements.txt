@@ -1,0 +1,6 @@
+streamlit>=1.39,<2
+plotly>=5.22
+pandas>=2.2
+numpy>=1.26
+pytest>=8
+winotify>=1.1

@@ -1,0 +1,4 @@
+# TRADE watchlist. One symbol per line.
+INFY
+RELIANCE
+TCS

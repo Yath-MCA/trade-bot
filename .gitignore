@@ -1,0 +1,12 @@
+.env
+alert_token.txt
+buy_log.txt
+__pycache__/
+.pytest_cache/
+logs/*.log
+logs/*.log.*
+database/*.db
+database/*.db-*
+database/backups/
+data/sounds/*.wav
+data/ohlcv/*.csv

@@ -1,0 +1,11 @@
+{
+  "market_timezone": "Asia/Kolkata",
+  "default_timeframe": "5m",
+  "webhook_port": 8787,
+  "webhook_enabled": true,
+  "tunnel_base_url": "",
+  "data_source": "none",
+  "csv_folder": "data/ohlcv",
+  "scan_on_startup": false,
+  "log_retention_days": 30
+}
